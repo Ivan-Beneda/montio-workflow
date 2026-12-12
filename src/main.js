@@ -75,8 +75,8 @@ function draw() {
   $('#network').setAttribute(
     'aria-label',
     mode === 'online'
-      ? t('Simulovať odpojenie', 'Simulate offline mode')
-      : t('Obnoviť spojenie', 'Reconnect')
+      ? t('● Online · Simulovať odpojenie', '● Online · Simulate offline mode')
+      : t('○ Offline · Obnoviť spojenie', '○ Offline · Reconnect')
   );
   $('h1').textContent = {
     partner: t('Prehľad', 'Overview'),
