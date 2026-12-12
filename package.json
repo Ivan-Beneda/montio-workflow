@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "description": "Interactive partner rewards workflow using fictional cases",
-  "author": "Ivan Beneda",
+  "homepage": "https://ivan-beneda.vezen.chatgpt.site/?p=montio-workflow",
+  "repository": "github:Ivan-Beneda/montio-workflow",
   "type": "module",
   "engines": {
     "node": ">=24"
