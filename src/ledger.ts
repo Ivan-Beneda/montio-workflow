@@ -29,6 +29,11 @@ export const limit = 160;
 function requireThat(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
+function fields(value: object, ...names: string[]) {
+  return (
+    Object.keys(value).length === names.length && names.every((key) => Object.hasOwn(value, key))
+  );
+}
 function integer(v: number, lo: number, hi: number) {
   return Number.isSafeInteger(v) && v >= lo && v <= hi;
 }
@@ -54,7 +59,7 @@ export function replay(ops: Operation[]): Book {
     requireThat(op && typeof op === 'object' && !Array.isArray(op), 'op');
     if (op.type === 'file') {
       requireThat(
-        Object.keys(op).length === 4 &&
+        fields(op, 'type', 'serial', 'model', 'kind') &&
           integer(op.serial, 1000, 9999) &&
           integer(op.model, 0, products.length - 1) &&
           (op.kind === 'sale' || op.kind === 'start'),
@@ -81,14 +86,14 @@ export function replay(ops: Operation[]): Book {
       book.claims.push(c);
       book.events.push('file ' + c.id);
     } else if (op.type === 'approve' || op.type === 'reject') {
-      requireThat(Object.keys(op).length === 2 && integer(op.id, 1, book.claims.length), 'fields');
+      requireThat(fields(op, 'type', 'id') && integer(op.id, 1, book.claims.length), 'fields');
       const c = book.claims[op.id - 1];
       requireThat(c.status === 'waiting', 'review');
       c.status = op.type === 'approve' ? 'approved' : 'rejected';
       book.events.push(op.type + ' ' + c.id);
     } else if (op.type === 'pay') {
       requireThat(
-        Object.keys(op).length === 2 &&
+        fields(op, 'type', 'ids') &&
           Array.isArray(op.ids) &&
           op.ids.length > 0 &&
           op.ids.length <= limit &&
@@ -112,6 +117,103 @@ export function replay(ops: Operation[]): Book {
   }
   return book;
 }
+export type JournalEntry = {
+  number: number;
+  action: Operation['type'];
+  ids: number[];
+  amount: number;
+  before: number;
+  delta: number;
+  after: number;
+  payout?: number;
+};
+
+export type Statement = {
+  payout: number;
+  event: number;
+  before: number;
+  after: number;
+  total: number;
+  items: { claim: Claim; approvedAt: number }[];
+};
+
+// Reconstruct an independent running approved balance from the recorded
+// events. A payment must spend each approval once and match its item list.
+export function reconcile(book: Book) {
+  const running = new Map<number, Stage>();
+  const approvals = new Map<number, number>();
+  const statements: Statement[] = [];
+  let balance = 0;
+  let paid = 0;
+  const journal = book.events.map((event, index): JournalEntry => {
+    const [verb, keys] = event.split(' ');
+    const action = verb as Operation['type'];
+    const ids = keys.split(',').map(Number);
+    const number = index + 1;
+    const before = balance;
+    requireThat(ids.length && new Set(ids).size === ids.length, 'reconcile');
+    const claims = ids.map((id) => {
+      const claim = book.claims[id - 1];
+      requireThat(
+        claim?.id === id && claim.amount === products[claim.model]?.[claim.kind],
+        'reconcile'
+      );
+      return claim;
+    });
+    const amount = claims.reduce((sum, c) => sum + c.amount, 0);
+    if (action === 'pay') {
+      const payout = statements.length + 1;
+      const batch = book.payments[payout - 1];
+      requireThat(
+        batch && amount >= minimum && amount === batch.total && ids.length === batch.ids.length,
+        'reconcile'
+      );
+      const items = claims.map((claim, i) => {
+        const approvedAt = approvals.get(claim.id);
+        requireThat(
+          batch.ids[i] === claim.id && approvedAt && running.get(claim.id) === 'approved',
+          'reconcile'
+        );
+        running.set(claim.id, 'paid');
+        return { claim, approvedAt };
+      });
+      balance -= amount;
+      paid += amount;
+      statements.push({ payout, event: number, before, after: balance, total: amount, items });
+      return { number, action, ids, amount, before, delta: -amount, after: balance, payout };
+    }
+    const id = ids[0];
+    requireThat(ids.length === 1, 'reconcile');
+    if (action === 'file') {
+      requireThat(!running.has(id), 'reconcile');
+      running.set(id, 'waiting');
+    } else {
+      requireThat(
+        (action === 'approve' || action === 'reject') && running.get(id) === 'waiting',
+        'reconcile'
+      );
+      running.set(id, action === 'approve' ? 'approved' : 'rejected');
+      if (action === 'approve') {
+        balance += amount;
+        approvals.set(id, number);
+      }
+    }
+    return { number, action, ids, amount, before, delta: balance - before, after: balance };
+  });
+  const values = totals(book);
+  requireThat(
+    book.claims.every((c) => running.get(c.id) === c.status),
+    'reconcile'
+  );
+  requireThat(
+    statements.length === book.payments.length &&
+      paid === values.paid &&
+      balance === values.approved,
+    'reconcile'
+  );
+  return { journal, statements, values };
+}
+
 export function csv(book: Book) {
   return (
     [

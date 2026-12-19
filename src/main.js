@@ -1,273 +1,646 @@
-import { $, $$, t, ready, read, store, toast, download, sk } from './ui.js';
-import { replay, totals, csv, products, minimum, limit } from './ledger.ts';
+import { $, $$, t, ready, download } from './ui.js';
+import { replay, csv, products, limit, reconcile } from './ledger.ts';
+import { preview, linked, claimCSV, statementCSV, journalCSV, byActivity } from './reports.ts';
+import { workspace, verify } from './workspace.js';
+import { icon, deviceArt } from './marks.js';
+import {
+  claimsTable,
+  confirmation,
+  decisions,
+  detailClaim,
+  detailStatement,
+  euro,
+  heading,
+  journalTable,
+  messages,
+  metrics,
+  names,
+  noSelection,
+  paper,
+  payoutRef,
+  ref,
+  shell,
+  toolbar,
+  payoutSummary,
+} from './views.js';
 import './style.css';
-const euro = (v) =>
-  new Intl.NumberFormat(sk ? 'sk-SK' : 'en-IE', { style: 'currency', currency: 'EUR' }).format(
-    v / 100
-  );
-const names = {
-  waiting: t('Čaká na schválenie', 'Pending'),
-  paid: t('Vyplatené', 'Paid'),
-  approved: t('Schválené', 'Approved'),
-  rejected: t('Zamietnuté', 'Rejected'),
-  sale: t('Predaj', 'Sale'),
-  start: t('Spustenie', 'Commissioning'),
-  file: t('Nová žiadosť', 'Claim filed'),
-  approve: t('Schválenie', 'Approved'),
-  reject: t('Zamietnutie', 'Rejected'),
-  pay: t('Výplata', 'Settled'),
-};
-const messages = {
-  duplicate: t('Táto odmena už bola uplatnená.', 'There is already a claim for that action.'),
-  minimum: t('Minimum ukážkovej výplaty je 50 €.', 'The example payout minimum is €50.'),
-  model: t('Kód už patrí inému modelu.', 'This example ID belongs to another model.'),
-  limit: t(
-    'Denník je plný. Exportuj CSV a začni odznova.',
-    'Session full. Export the CSV and start over.'
-  ),
-};
-let log = read('montio.demo.v1', []),
-  role = 'partner',
-  filter = 'all',
-  mode = 'online',
-  revision = 0;
-try {
-  replay(log);
-} catch {
-  log = [];
-}
-const book = () => replay(log);
+
 const root = $('#app');
-root.innerHTML = `
-<header class="row"><div class="brand"><svg viewBox="0 0 42 38" width="38" aria-hidden="true"><path fill="#c6ef80" d="M1 37V14L12 1l9 10 9-10 11 13v23H31V17L21 29 11 17v20Z"/></svg>Montio</div>
-<span class="flag">DEMO</span><button class="network push" id="network"></button></header>
-<div id="inside">
-<nav class="row" aria-label="${t('Roly', 'Roles')}">
-${[
-  ['partner', t('Partner', 'Partner')],
-  ['review', t('Schvaľovanie', 'Review')],
-  ['cash', t('Výplaty', 'Payouts')],
-  ['audit', t('História', 'History')],
-]
-  .map(([k, n]) => '<button data-role="' + k + '">' + n + '</button>')
-  .join('')}
-</nav>
-<div class="row title"><div><p>Teplomont Demo</p><h1></h1></div><button id="new" class="primary push">＋ ${t('Nová žiadosť', 'New claim')}</button></div>
-<div class="metrics"></div>
-<div class="sheet"><div class="row controls"><h2></h2><select class="push" aria-label="${t('Stav', 'Status')}" id="filter"><option value="all">${t('Všetky stavy', 'All statuses')}</option>${['waiting', 'approved', 'paid', 'rejected'].map((k) => '<option value="' + k + '">' + names[k] + '</option>').join('')}</select><button id="export">↓ CSV</button></div><div id="rows"></div><div id="settle"></div></div>
-<footer><span id="sync" role="status"></span> <button id="reset">${t('Nová ukážka', 'New demo')}</button></footer>
-<p class="small">${t('Fiktívne údaje. Odmeny sa nevyplácajú. Simulácia sa ukladá v tomto prehliadači. Server kontroluje priebeh pri pripojení.', 'Fictional data. No money changes hands. This browser saves the demo. When connected, the server verifies the sequence of actions.')}</p>
-</div>
-<dialog id="entry"><form id="claim"><div class="row"><h2>${t('Žiadosť o odmenu', 'Claim a reward')}</h2><button type="button" class="push dismiss" aria-label="${t('Zatvoriť', 'Close')}">×</button></div>
-<label>${t('Model', 'Model')}<select id="model">${products.map((p, i) => '<option value="' + i + '">' + p.name + '</option>').join('')}</select></label>
-<label>${t('Úkon', 'Action')}<select id="kind"><option value="start">${names.start}</option><option value="sale">${names.sale}</option></select></label>
-<label>${t('Ukážkový kód zariadenia', 'Example device ID')}<select id="serial"></select></label>
-<div class="row segment"><span>${t('Odmena', 'Reward')}</span><strong id="rate" class="push"></strong></div>
-<p id="error" role="alert"></p>
-<button class="primary" type="submit">${t('Uložiť žiadosť', 'Submit claim')}</button></form></dialog>
-<dialog id="restart"><h2>${t('Začať odznova?', 'Start over?')}</h2><p>${t('V tomto prehliadači sa obnovia pôvodné ukážkové prípady.', 'This browser will restore the original example cases.')}</p><div class="row"><button id="yes" class="primary">${t('Obnoviť', 'Reset demo')}</button><button class="dismiss">${t('Späť', 'Cancel')}</button></div></dialog>`;
-function draw() {
-  const b = book(),
-    values = totals(b);
-  for (const e of $$('[data-role]'))
-    e.setAttribute('aria-pressed', String(e.dataset.role === role));
-  $('#network').textContent = mode === 'online' ? '● Online' : '○ Offline';
-  $('#network').setAttribute(
+root.innerHTML = shell();
+document.title = 'Montio · ' + heading.partner;
+const lab = workspace(warnStale);
+const size = 8;
+const rows = $('#rows');
+const stateFor = (role) => ({
+  role,
+  page: 0,
+  query: '',
+  filter: 'all',
+  activity: 'all',
+  sort: 'id',
+  order: -1,
+  focused: 0,
+  selected: new Set(),
+});
+let state = stateFor('partner');
+let trail = [];
+let book, journal, statements, values, pageRows, matches, currentStatement;
+let revision = 0,
+  online = true,
+  working = false,
+  pending = null;
+
+function recompute() {
+  book = replay(lab.value.log);
+  ({ journal, statements, values } = reconcile(book));
+}
+function disabled() {
+  return lab.value.stale || lab.value.invalid;
+}
+function message(error) {
+  return messages[error.message] || messages.fallback;
+}
+function warnStale() {
+  renderWarning();
+  const notice = document.querySelector('dialog[open] .error');
+  if (notice) notice.textContent = messages.stale;
+  checkServer();
+}
+
+function renderWarning() {
+  const { stale, invalid, volatile } = lab.value;
+  $('#warning').hidden = !(stale || invalid || volatile);
+  $('#warning p').textContent = stale
+    ? messages.stale
+    : invalid
+      ? messages.invalid
+      : volatile
+        ? messages.volatile
+        : '';
+  $('#refresh').hidden = !stale;
+  $('#refresh-draft').hidden = !stale;
+  $('#reset').disabled = $('#yes').disabled = !!stale;
+  $('#confirm').disabled = !!disabled();
+  if (disabled()) $('#claim [type=submit]').disabled = true;
+  $('#new').disabled = !!disabled();
+  for (const b of $$('[data-create]')) b.disabled = !!disabled();
+  if (disabled()) for (const b of $$('[data-action]')) b.disabled = true;
+}
+
+async function checkServer() {
+  const n = ++revision;
+  const sync = $('#sync');
+  const connected = online && navigator.onLine;
+  const button = $('#network');
+  button.textContent = connected ? 'Online' : 'Offline';
+  button.disabled = !navigator.onLine;
+  button.dataset.online = String(connected);
+  button.setAttribute(
     'aria-label',
-    mode === 'online'
-      ? t('● Online · Simulovať odpojenie', '● Online · Simulate offline mode')
-      : t('○ Offline · Obnoviť spojenie', '○ Offline · Reconnect')
+    !navigator.onLine
+      ? t('Offline · Prehliadač je bez pripojenia', 'Offline · Your browser has no connection')
+      : online
+        ? t('Online · Simulovať odpojenie', 'Online · Simulate offline mode')
+        : t('Offline · Obnoviť spojenie', 'Offline · Reconnect')
   );
-  $('h1').textContent = {
-    partner: t('Prehľad', 'Overview'),
-    review: t('Kontrola žiadostí', 'Review claims'),
-    cash: t('Výplata odmien', 'Settle rewards'),
-    audit: t('História zmien', 'Activity history'),
-  }[role];
-  $('#new').hidden = role !== 'partner';
-  $('.metrics').innerHTML = ['approved', 'waiting', 'paid']
-    .map(
-      (k, i) =>
-        '<section><p>' +
-        (i ? names[k] : t('Zostatok na výplatu', 'Available to pay')) +
-        '</p><strong>' +
-        euro(values[k]) +
-        '</strong></section>'
-    )
-    .join('');
-  $('.controls h2').textContent =
-    role === 'audit'
-      ? t('Udalosti', 'Events')
-      : role === 'cash'
-        ? t('Schválené odmeny', 'Approved rewards')
-        : role === 'review'
-          ? t('Na posúdenie', 'To review')
-          : t('Moje žiadosti', 'My claims');
-  $('#filter').hidden = role !== 'partner';
-  $('#filter').value = filter;
-  const cases = b.claims.filter((c) =>
-    role === 'cash'
-      ? c.status === 'approved'
-      : role === 'review'
-        ? c.status === 'waiting'
-        : filter === 'all' || filter === c.status
-  );
-  const rows =
-    role === 'audit'
-      ? b.events.map((ev, i) => {
-          const [action, ids] = ev.split(' ');
-          return (
-            '<article class="evt"><span>№ ' +
-            (i + 1) +
-            '</span><b>' +
-            names[action] +
-            '</b><span>#' +
-            ids.split(',').join(', #') +
-            '</span></article>'
-          );
-        })
-      : cases.map(
-          (c) =>
-            `<article><div class="id">#${String(c.id).padStart(3, '0')}</div><div><b>${products[c.model].name}</b><p class="small">MX-${c.serial} · ${names[c.kind]}</p></div><strong>${euro(c.amount)}</strong>${role === 'review' ? '<div class="row"><button class="primary" data-approve="' + c.id + '">' + t('Schváliť', 'Approve') + '</button><button data-reject="' + c.id + '">' + t('Zamietnuť', 'Reject') + '</button></div>' : role === 'cash' ? '<input type="checkbox" name="payment" aria-label="#' + c.id + '" value="' + c.id + '" checked>' : '<span class="state ' + c.status + '">' + names[c.status] + '</span>'}</article>`
-        );
-  $('#rows').innerHTML =
-    rows.reverse().join('') ||
-    '<p class="empty">' + t('Žiadne zodpovedajúce prípady.', 'No matching cases.') + '</p>';
-  $('#settle').innerHTML =
-    role === 'cash'
-      ? `<p>${t('Minimum na výplatu', 'Minimum payout')} ${euro(minimum)}</p><button class="primary" id="pay"></button>`
-      : '';
-  if (role === 'cash') updatePayment();
-}
-const selection = () => $$('[name=payment]:checked').map((i) => +i.value);
-function updatePayment() {
-  const ids = selection(),
-    amount = book()
-      .claims.filter((c) => ids.includes(c.id))
-      .reduce((a, c) => a + c.amount, 0);
-  $('#pay').disabled = amount < minimum;
-  $('#pay').textContent = t('Simulovať výplatu', 'Simulate payout') + ' · ' + euro(amount);
-}
-async function verify() {
-  const id = ++revision,
-    txt = $('#sync');
-  if (mode === 'offline' || !navigator.onLine) {
-    txt.textContent = t('Lokálny režim. Čaká na spojenie.', 'Local mode. Waiting for connection.');
+  $('#retry').hidden = true;
+  sync.dataset.state = 'local';
+  if (disabled()) {
+    sync.textContent = t('Overenie je pozastavené.', 'Verification paused.');
     return;
   }
-  txt.textContent = t('Kontrolujem priebeh…', 'Checking activity…');
+  if (!connected) {
+    sync.textContent = t(
+      'Pracujete lokálne. Po pripojení sa priebeh overí.',
+      'Working locally. Reconnect to check the journal.'
+    );
+    return;
+  }
+  sync.textContent = t('Overujem denník…', 'Checking journal…');
   try {
-    const path = location.pathname.startsWith('/play/') ? '/api/montio' : '/api/lab';
-    const res = await fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ops: log }),
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) throw Error();
-    const data = await res.json();
-    if (id !== revision) return;
-    const sum = totals(book());
-    if (
-      data.count !== book().claims.length ||
-      data.events !== book().events.length ||
-      Object.keys(sum).some((key) => sum[key] !== data.totals?.[key])
-    )
-      throw Error();
-    txt.textContent =
-      t('✓ Server overil priebeh', '✓ Server verified') +
+    const count = await verify(lab.value.log, AbortSignal.timeout(6000));
+    if (revision !== n) return;
+    sync.dataset.state = 'ok';
+    sync.textContent =
+      t('Server overil denník', 'Journal verified by server') +
       ' · ' +
-      data.events +
+      t('udalosti', 'events') +
       ' ' +
-      t('udalostí', 'events');
-  } catch {
-    if (id === revision)
-      txt.textContent = t(
-        'Miestna ukážka · overenie nedostupné',
-        'Local demo · verification unavailable'
-      );
+      count;
+  } catch (error) {
+    if (revision !== n) return;
+    sync.dataset.state = 'error';
+    sync.textContent =
+      error.message === 'mismatch' || error.message === 'rejected'
+        ? t(
+            'Server nepotvrdil tento priebeh. Skontrolujte denník.',
+            'The server could not confirm these records. Check the journal.'
+          )
+        : t('Miestna ukážka. Overenie je nedostupné.', 'Local demo. Verification unavailable.');
+    $('#retry').hidden = false;
   }
 }
-function apply(next) {
-  const list = next ? [...log, next] : [];
-  try {
-    replay(list);
-  } catch (e) {
-    const msg = messages[e.message] || t('Neplatná operácia.', 'Invalid action.');
-    if ($('#entry').open) $('#error').textContent = msg;
-    else toast(msg);
-    return false;
-  }
-  log = list;
-  if (!store('montio.demo.v1', log)) toast(t('Úložisko nedostupné.', 'Storage unavailable.'));
-  draw();
-  verify();
-  return true;
-}
-function updateRate() {
-  $('#rate').textContent = euro(products[+$('#model').value][$('#kind').value]);
-  $('#error').textContent = '';
-}
-$('#new').onclick = () => {
-  const serials = Array.from({ length: limit + 6 }, (_, i) => 1001 + i);
-  $('#serial').innerHTML = serials
-    .map((k) => '<option value="' + k + '">MX-' + k + '</option>')
-    .join('');
-  $('#serial').value = serials.find((k) => !book().claims.some((c) => c.serial === k));
-  updateRate();
-  $('#entry').showModal();
-};
-$('#claim').onchange = updateRate;
-$('#claim').onsubmit = (e) => {
-  e.preventDefault();
-  filter = 'all';
-  if (
-    apply({
-      type: 'file',
-      serial: +$('#serial').value,
-      model: +$('#model').value,
-      kind: $('#kind').value,
+
+const normalize = (s) =>
+  String(s)
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+const identify = (c) => [
+  ref(c.id),
+  'MX-' + c.serial,
+  products[c.model].name,
+  names[c.kind],
+  names[c.status],
+];
+const unique = (row) => row.number || row.id;
+const inView = () => (state.role === 'audit' ? journal : book.claims);
+const rowAnchor = () =>
+  state.role === 'audit'
+    ? '[data-event="' + state.focused + '"]'
+    : '[data-see="' + state.focused + '"]';
+const selected = () => book.claims.filter((c) => state.selected.has(c.id));
+
+function filtered() {
+  const q = normalize(state.query);
+  return inView()
+    .filter((row) => {
+      if (state.role === 'audit') {
+        if (state.activity !== 'all' && row.action !== state.activity) return false;
+        const fields = [
+          ref(row.number),
+          names[row.action],
+          row.payout ? payoutRef(row.payout) : '',
+          ...row.ids.flatMap((id) => identify(book.claims[id - 1])),
+        ];
+        return !q || fields.some((f) => normalize(f).includes(q));
+      }
+      const stage =
+        state.role === 'cash' ? 'approved' : state.role === 'review' ? 'waiting' : state.filter;
+      if (stage !== 'all' && row.status !== stage) return false;
+      return !q || identify(row).some((f) => normalize(f).includes(q));
     })
-  )
-    $('#entry').close();
-};
-$('#filter').onchange = (e) => {
-  filter = e.target.value;
-  draw();
-};
-$('#export').onclick = () =>
-  download('montio-demo.csv', '\ufeff' + csv(book()), 'text/csv;charset=utf-8');
-$('#network').onclick = () => {
-  mode = mode === 'online' ? 'offline' : 'online';
-  draw();
-  verify();
-};
-$('#reset').onclick = () => $('#restart').showModal();
-$('#yes').onclick = () => {
-  role = 'partner';
-  filter = 'all';
-  mode = 'online';
-  apply(null);
-  $('#restart').close();
-};
-$('#rows').onchange = (e) => {
-  if (e.target.name === 'payment') updatePayment();
-};
-root.addEventListener('click', (e) => {
-  const button = e.target.closest('button');
-  if (!button) return;
-  const { role: tab, approve, reject } = button.dataset;
-  if (tab) {
-    role = tab;
-    filter = 'all';
+    .sort(
+      (a, b) =>
+        state.order * ((state.sort === 'amount' ? a.amount - b.amount : 0) || unique(a) - unique(b))
+    );
+}
+
+function selectRow(id, goToDetail = false) {
+  state.focused = id;
+  for (const row of $$('[data-row]')) {
+    const current = +row.dataset.row === id;
+    row.classList.toggle('current', current);
+    row.querySelector('button').setAttribute('aria-current', String(current));
+  }
+  drawDetail();
+  if (goToDetail) focusDetail();
+}
+
+function drawDetail() {
+  const detail = $('#detail');
+  currentStatement = null;
+  if (!state.focused) {
+    detail.innerHTML = noSelection(
+      state.role,
+      state.query || state.filter !== 'all' || state.activity !== 'all'
+    );
+    return;
+  }
+  const entry = state.role === 'audit' ? journal[state.focused - 1] : null;
+  if (entry?.payout) {
+    currentStatement = statements[entry.payout - 1];
+    detail.innerHTML = detailStatement(currentStatement);
+  } else {
+    const claim = book.claims[(entry?.ids[0] || state.focused) - 1];
+    detail.innerHTML = detailClaim(book, journal, claim, state.role, entry);
+  }
+  if (trail.length)
+    $('#return').innerHTML =
+      icon('back') + t('Späť na predošlý výber', 'Back to previous selection');
+  renderWarning();
+}
+
+function updateSelection() {
+  const multi = ['review', 'cash'].includes(state.role);
+  const items = selected();
+  $('#bulk').hidden = !multi || !(matches.length || items.length);
+  if (!multi) {
+    $('#bulk').replaceChildren();
+    return;
+  }
+  let visible = 0;
+  for (const input of $$('.pick input[value]')) {
+    input.checked = state.selected.has(+input.value);
+    if (input.checked) visible++;
+  }
+  const all = $('#select-page');
+  if (all) {
+    all.checked = visible === pageRows.length;
+    all.indeterminate = !!visible && visible < pageRows.length;
+  }
+  $('#bulk').innerHTML = toolbar(items, state.role, visible);
+  renderWarning();
+}
+
+function feedback(text) {
+  $('#feedback').textContent = text;
+}
+function draw(focusId = 0) {
+  feedback('');
+  const { role, query, filter, activity } = state;
+  $('h1').textContent = heading[role];
+  for (const b of $$('[data-role]'))
+    b.setAttribute('aria-pressed', String(b.dataset.role === role));
+  $('#new').hidden = role !== 'partner';
+  $('#go-paid').hidden = role !== 'cash';
+  $('.metrics').innerHTML = metrics(book, values, role === 'partner' ? filter : null);
+  $('#filter').hidden = role !== 'partner';
+  $('#activity').hidden = role !== 'audit';
+  $('#filter').value = filter;
+  $('#activity').value = activity;
+  if ($('#query').value !== query) $('#query').value = query;
+  $('#query').placeholder =
+    role === 'audit'
+      ? t('Doklad, udalosť, kód', 'Reference, event or ID')
+      : t('Kód, model, žiadosť', 'Device, model or ID');
+  $('#query').setAttribute('aria-label', $('#query').placeholder);
+  $('#queue-heading').textContent = {
+    partner: t('Zoznam žiadostí', 'Claims'),
+    review: t('Na posúdenie', 'Awaiting review'),
+    cash: t('Schválené žiadosti', 'Approved claims'),
+    audit: t('Zmeny zostatku', 'Balance activity'),
+  }[role];
+  matches = filtered();
+  if (focusId) {
+    const index = matches.findIndex((c) => unique(c) === focusId);
+    if (index >= 0) {
+      state.page = Math.floor(index / size);
+      state.focused = focusId;
+    }
+  }
+  state.page = Math.min(state.page, Math.max(0, Math.ceil(matches.length / size) - 1));
+  pageRows = matches.slice(state.page * size, (state.page + 1) * size);
+  if (!pageRows.some((c) => unique(c) === state.focused))
+    state.focused = pageRows.length ? unique(pageRows[0]) : 0;
+  const hasFilter = !!query || filter !== 'all' || activity !== 'all';
+  const empty = `<div class="empty">
+    <p>${
+      hasFilter
+        ? t('Žiaden záznam nevyhovuje filtru.', 'No records match these filters.')
+        : t('Žiadne ďalšie položky na spracovanie.', 'No more items to process.')
+    }</p>
+    <button id="empty-action">${hasFilter ? t('Zrušiť filtre', 'Clear filters') : role === 'cash' ? t('Otvoriť kontrolu', 'Go to review') : t('Otvoriť žiadosti', 'Go to claims')}</button>
+  </div>`;
+  rows.innerHTML = !pageRows.length
+    ? empty
+    : role === 'audit'
+      ? journalTable(pageRows, state)
+      : claimsTable(pageRows, state);
+  $('#export').disabled = !matches.length;
+  $('#export').setAttribute(
+    'aria-label',
+    role === 'audit'
+      ? t('CSV · vybrané udalosti', 'CSV · matching events')
+      : t('CSV · žiadosti podľa filtra', 'CSV · matching claims')
+  );
+  const count = matches.length;
+  const first = state.page * size;
+  const range = count ? first + 1 + '–' + (first + pageRows.length) + ' / ' + count : '0';
+  $('#matches').textContent =
+    range +
+    (role !== 'audit' && count
+      ? ' · ' + t('Spolu', 'Total') + ' ' + euro(matches.reduce((sum, c) => sum + c.amount, 0))
+      : '');
+  $('#pages').hidden = count <= size;
+  $('#previous').disabled = state.page === 0;
+  $('#next').disabled = first + size >= count;
+  const summarise = role === 'audit' && activity === 'pay' && matches.length;
+  $('#breakdown').hidden = !summarise;
+  $('#breakdown').innerHTML = summarise
+    ? payoutSummary(byActivity(matches.map((event) => statements[event.payout - 1])))
+    : '';
+  updateSelection();
+  drawDetail();
+  renderWarning();
+}
+
+function focusDetail() {
+  $('#detail-heading').focus({ preventScroll: true });
+  if (matchMedia('(max-width: 860px)').matches) $('#detail').scrollIntoView({ block: 'start' });
+  else $('#detail-heading').scrollIntoView({ block: 'nearest' });
+}
+function returnToList() {
+  if (trail.length) {
+    state = trail.pop();
     draw();
   }
-  if (approve || reject) apply({ type: approve ? 'approve' : 'reject', id: +(approve || reject) });
-  if (button.id === 'pay') apply({ type: 'pay', ids: selection() });
-  if (button.classList.contains('dismiss')) button.closest('dialog').close();
+  const link = $(rowAnchor()) || $('#queue-heading');
+  link.focus();
+  link.scrollIntoView({ block: 'nearest' });
+}
+function visit(role, id, onlyPayouts = false) {
+  trail.push({ ...state, selected: new Set(state.selected) });
+  state = stateFor(role);
+  if (onlyPayouts) state.activity = 'pay';
+  draw(id);
+  if (id) focusDetail();
+  else $('#queue-heading').focus();
+}
+function resetFilter() {
+  state.query = '';
+  state.activity = state.filter = 'all';
+  state.page = 0;
+  draw();
+  $('#query').focus();
+}
+
+function openDialog(selector, operation) {
+  const panel = $(selector);
+  panel.querySelector('.error').textContent = '';
+  pending = { panel, log: lab.value.log, ...operation };
+  panel.showModal();
+  panel.querySelector('h2').focus();
+}
+
+async function commit(operations, done) {
+  if (!pending || working) return;
+  const { panel, log } = pending;
+  working = true;
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    await lab.commit(log, operations);
+  } catch (error) {
+    panel.querySelector('.error').textContent = message(error);
+    return;
+  } finally {
+    working = false;
+    panel.removeAttribute('aria-busy');
+  }
+  panel.close();
+  pending = null;
+  trail = [];
+  recompute();
+  done();
+  checkServer();
+}
+
+function updateRate() {
+  const device = linked(book, +$('#serial').value);
+  const known = device.model !== undefined;
+  $('#model').disabled = known;
+  if (known) $('#model').value = String(device.model);
+  const model = +$('#model').value;
+  const kind = $('#kind').value;
+  const other = device[kind];
+  const duplicate = other && other.status !== 'rejected';
+  $('#sample-art').innerHTML = deviceArt(model);
+  $('#rate').textContent = euro(products[model][kind]);
+  $('#linked').textContent = duplicate
+    ? messages.duplicate + ' ' + ref(other.id) + ' · ' + names[other.status]
+    : other
+      ? t(
+          'Predošlé zamietnutie zostane v denníku. Vznikne nová žiadosť.',
+          'The rejected record stays in the journal. This creates a new claim.'
+        )
+      : known
+        ? t('Model je viazaný na zvolený kód.', 'The model is linked to this device ID.')
+        : t('Nové ukážkové zariadenie.', 'New sample device.');
+  $('#linked').classList.toggle('attention', !!duplicate);
+  $('#claim [type=submit]').disabled = !!duplicate || !!disabled();
+  $('#error').textContent = lab.value.stale ? messages.stale : '';
+}
+
+function openEntry(serial = 0, kind = 'start') {
+  if (disabled()) return;
+  const ids = Array.from({ length: limit + 6 }, (_, i) => 1001 + i);
+  for (const c of book.claims) if (!ids.includes(c.serial)) ids.push(c.serial);
+  const occupied = new Set(book.claims.map((c) => c.serial));
+  $('#serial').replaceChildren(...ids.map((n) => new Option('MX-' + n, String(n))));
+  $('#serial').value = String(serial || ids.find((n) => !occupied.has(n)));
+  $('#model').value = '0';
+  $('#kind').value = kind;
+  updateRate();
+  openDialog('#entry', {});
+}
+
+function openDecision(action) {
+  if (disabled()) return;
+  try {
+    const view = preview(
+      lab.value.log,
+      action,
+      selected().map((c) => c.id)
+    );
+    const display = confirmation(view);
+    $('#decision-title').textContent = display.title;
+    $('#decision-summary').textContent = display.summary;
+    $('#decision-lines').innerHTML = display.rows;
+    $('#balances').innerHTML = display.totals;
+    $('#confirm').textContent = decisions[action];
+    $('#confirm').classList.toggle('danger', action === 'reject');
+    openDialog('#decision', { view });
+    $('#decision-lines').scrollTop = 0;
+  } catch (error) {
+    feedback(message(error));
+  }
+}
+
+function confirmDecision() {
+  const { action, operations, claims } = pending.view;
+  commit(operations, () => {
+    state.selected.clear();
+    state.query = '';
+    state.page = 0;
+    if (action === 'pay') {
+      state = stateFor('audit');
+      draw(journal.at(-1).number);
+      focusDetail();
+    } else {
+      draw();
+      $('#queue-heading').focus();
+      feedback(names[action] + ' · ' + claims.length);
+    }
+  });
+}
+
+function exportCSV(name, value) {
+  download('montio-' + name + '.csv', '\ufeff' + value, 'text/csv;charset=utf-8');
+}
+
+$('#new').onclick = () => openEntry();
+$('#claim').onchange = updateRate;
+$('#claim').onsubmit = (event) => {
+  event.preventDefault();
+  const operation = {
+    type: 'file',
+    serial: +$('#serial').value,
+    model: +$('#model').value,
+    kind: $('#kind').value,
+  };
+  commit([operation], () => {
+    state = stateFor('partner');
+    const id = book.claims.at(-1).id;
+    draw(id);
+    $(rowAnchor()).focus();
+    feedback(t('Žiadosť bola pridaná', 'Claim filed') + ' · ' + ref(id));
+  });
+};
+$('#confirm').onclick = confirmDecision;
+$('#filter').onchange = (event) => {
+  state.filter = event.target.value;
+  state.page = 0;
+  draw();
+};
+$('#activity').onchange = (event) => {
+  state.activity = event.target.value;
+  state.page = 0;
+  draw();
+};
+$('#query').oninput = (event) => {
+  state.query = event.target.value;
+  state.page = 0;
+  draw();
+};
+$('#network').onclick = () => {
+  online = !online;
+  checkServer();
+};
+$('#retry').onclick = checkServer;
+$('#go-paid').onclick = () => visit('audit', 0, true);
+$('#reset').onclick = () => openDialog('#restart', {});
+$('#yes').onclick = () =>
+  commit(null, () => {
+    state = stateFor('partner');
+    draw();
+    $('h1').focus();
+  });
+function loadChanges() {
+  lab.reload();
+  recompute();
+  state.selected.clear();
+  trail = [];
+  draw();
+  checkServer();
+}
+$('#refresh').onclick = () => {
+  loadChanges();
+  $('#queue-heading').focus();
+};
+$('#refresh-draft').onclick = () => {
+  loadChanges();
+  pending.log = lab.value.log;
+  updateRate();
+  if (lab.value.invalid) $('#error').textContent = messages.invalid;
+  $('#serial').focus();
+};
+$('#backup').onclick = $('#all-csv').onclick = () => exportCSV('demo', csv(book));
+$('#export').onclick = () =>
+  state.role === 'audit'
+    ? exportCSV('journal', journalCSV(matches))
+    : exportCSV(
+        'claims',
+        claimCSV(
+          book,
+          matches.map((c) => c.id)
+        )
+      );
+
+for (const id of ['previous', 'next']) {
+  $('#' + id).onclick = () => {
+    state.page += id === 'previous' ? -1 : 1;
+    draw();
+    $('#queue-heading').focus();
+  };
+}
+
+rows.onchange = (event) => {
+  const input = event.target;
+  const ids = input.id === 'select-page' ? pageRows.map(unique) : [+input.value];
+  for (const id of ids) {
+    if (input.checked) state.selected.add(id);
+    else state.selected.delete(id);
+  }
+  updateSelection();
+};
+
+root.addEventListener('click', (event) => {
+  const b = event.target.closest('button');
+  if (!b) {
+    const tr = event.target.closest('tr[data-row]');
+    if (tr && !event.target.closest('.pick'))
+      selectRow(+tr.dataset.row, matchMedia('(max-width:860px)').matches);
+    return;
+  }
+  if (b.classList.contains('dismiss')) {
+    if (!working) b.closest('dialog').close();
+    return;
+  }
+  const data = b.dataset;
+  if (data.role) {
+    state = stateFor(data.role);
+    trail = [];
+    draw();
+  } else if (data.filter) {
+    const current = state.role === 'partner' && state.filter === data.filter;
+    state = stateFor('partner');
+    if (!current) state.filter = data.filter;
+    trail = [];
+    draw();
+    $('[data-filter="' + data.filter + '"]').focus({ preventScroll: true });
+  } else if (data.see || data.event) {
+    const move = event.detail === 0 || matchMedia('(max-width:860px)').matches;
+    selectRow(+(data.see || data.event), move);
+  } else if (data.action) openDecision(data.action);
+  else if (data.create) openEntry(+data.device, data.create);
+  else if (data.jump) visit('partner', +data.jump);
+  else if (data.statement) visit('audit', statements[+data.statement - 1].event, true);
+  else if (data.sort) {
+    state.order = state.sort === data.sort ? -state.order : -1;
+    state.sort = data.sort;
+    state.page = 0;
+    draw();
+    $('[data-sort="' + data.sort + '"]').focus({ preventScroll: true });
+  } else if (b.id === 'return') returnToList();
+  else if (b.id === 'clear') {
+    state.selected.clear();
+    updateSelection();
+    ($('#select-page') || $('#queue-heading')).focus();
+  } else if (b.id === 'empty-action') {
+    if (state.query || state.filter !== 'all' || state.activity !== 'all') resetFilter();
+    else {
+      state = stateFor(state.role === 'cash' ? 'review' : 'partner');
+      trail = [];
+      draw();
+      $('h1').focus();
+    }
+  } else if (b.id === 'batch-csv' && currentStatement) {
+    exportCSV(payoutRef(currentStatement.payout), statementCSV(currentStatement));
+  } else if (b.id === 'print' && currentStatement) {
+    $('#paper').innerHTML = paper(currentStatement);
+    window.print();
+  }
 });
-addEventListener('online', verify);
-addEventListener('offline', verify);
+
+$('#detail').onkeydown = (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    returnToList();
+  }
+};
+for (const dialog of $$('dialog')) {
+  dialog.addEventListener('cancel', (event) => {
+    if (working) event.preventDefault();
+  });
+}
+
+window.addEventListener('beforeprint', () => {
+  if (currentStatement) $('#paper').innerHTML = paper(currentStatement);
+  else $('#paper').replaceChildren();
+});
+window.addEventListener('online', checkServer);
+window.addEventListener('offline', checkServer);
+recompute();
 draw();
 ready();
-verify();
+checkServer();

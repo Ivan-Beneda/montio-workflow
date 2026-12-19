@@ -1,13 +1,15 @@
-import { replay, totals } from './ledger.ts';
+import { replay, reconcile } from './ledger.ts';
 export function handle(data: unknown) {
   if (
     !data ||
     typeof data !== 'object' ||
     !('ops' in data) ||
+    !Object.hasOwn(data, 'ops') ||
     !Array.isArray(data.ops) ||
     Object.keys(data).length !== 1
   )
     throw Error('format');
   const book = replay(data.ops);
-  return { totals: totals(book), count: book.claims.length, events: book.events.length };
+  const { values, journal } = reconcile(book);
+  return { totals: values, count: book.claims.length, events: journal.length };
 }

@@ -2,17 +2,17 @@
   box-sizing: border-box;
 }
 :root {
-  color-scheme: dark;
-  --accent: #a8e9dc;
-  --bg: #111623;
-  --panel: #1a2131;
-  --muted: #a3b2ca;
-  --ink: #f2f7ff;
-  --border: #313c50;
+  color-scheme: light;
+  --accent: #c6ef80;
+  --bg: #f3f5ef;
+  --panel: #fff;
+  --muted: #52635c;
+  --ink: #193832;
+  --border: #ced7cf;
 }
 html {
   font:
-    500 16px/1.45 'Segoe UI',
+    400 16px/1.45 'Segoe UI',
     system-ui,
     sans-serif;
   background: var(--bg);
@@ -26,7 +26,7 @@ p {
   margin: 0;
 }
 body {
-  overflow-x: hidden;
+  font-variant-numeric: tabular-nums;
 }
 body > main {
   display: flow-root;
@@ -48,7 +48,7 @@ input:not([type='range'], [type='checkbox'], [type='radio']),
 textarea {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 5px;
   padding: 0.56rem 0.9rem;
   min-height: 40px;
 }
@@ -58,14 +58,14 @@ select {
   touch-action: manipulation;
 }
 button {
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.28;
   transition:
     filter 0.15s,
     background 0.15s;
 }
 button:hover:enabled {
-  filter: brightness(1.16);
+  filter: brightness(0.98);
 }
 button:disabled {
   opacity: 0.5;
@@ -83,7 +83,7 @@ input:focus-visible,
 textarea:focus-visible,
 a:focus-visible,
 canvas:focus-visible {
-  outline: 3px solid #ffb441;
+  outline: 3px solid #124ea5;
   outline-offset: 2px;
 }
 button:active:enabled {
@@ -109,7 +109,7 @@ small,
 h1,
 h2,
 h3 {
-  font-weight: 750;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.03em;
 }
